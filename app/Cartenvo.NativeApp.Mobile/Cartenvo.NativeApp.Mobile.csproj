@@ -1,0 +1,104 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<!--
+	  The generic native app: draws screens from the plugin's /app/v1/screens/{screen} JSON and opens store pages
+	  (product, cart, checkout) in an app-mode web view that shares the customer cookie.
+	  One codebase for every store: app/Build-Brand.ps1 reads a store's build manifest (GET /app/v1/manifest) and
+	  passes its name, app ID, host, colour, icon and store.json as the MSBuild properties below. A plain build is
+	  the development spike (Resources/Raw/store.json, localhost).
+	-->
+
+	<PropertyGroup>
+		<TargetFrameworks>net10.0-android</TargetFrameworks>
+		<!-- iOS builds only on a Mac (needs Xcode and the maui-ios workload). -->
+		<TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('osx'))">$(TargetFrameworks);net10.0-ios</TargetFrameworks>
+
+		<OutputType>Exe</OutputType>
+		<RootNamespace>Cartenvo.NativeApp.Mobile</RootNamespace>
+		<UseMaui>true</UseMaui>
+		<SingleProject>true</SingleProject>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+		<MauiXamlInflator>SourceGen</MauiXamlInflator>
+
+		<ApplicationTitle>Cartenvo Spike</ApplicationTitle>
+		<ApplicationId>com.cartenvo.nativeapp.spike</ApplicationId>
+		<ApplicationDisplayVersion>0.1</ApplicationDisplayVersion>
+		<ApplicationVersion>1</ApplicationVersion>
+		<!-- The store's host name: its links open the app (Android App Links). Must match storeUrl in store.json. -->
+		<StoreHost Condition="'$(StoreHost)' == ''">localhost</StoreHost>
+		<AndroidManifestPlaceholders>storeHost=$(StoreHost)</AndroidManifestPlaceholders>
+
+		<!-- Branding (A12). Build-Brand.ps1 sets these; the defaults are the spike's. -->
+		<BrandColor Condition="'$(BrandColor)' == ''">#512BD4</BrandColor>
+		<BrandIcon Condition="'$(BrandIcon)' == ''">Resources\AppIcon\appiconfg.svg</BrandIcon>
+		<BrandIconScale Condition="'$(BrandIconScale)' == ''">1</BrandIconScale>
+		<BrandSplash Condition="'$(BrandSplash)' == ''">Resources\Splash\splash.svg</BrandSplash>
+		<BrandStoreJson Condition="'$(BrandStoreJson)' == ''">Resources\Raw\store.json</BrandStoreJson>
+		<!-- Each brand builds in its own bin\brand-* and obj\brand-* folders; keep all of them out of the sources. -->
+		<DefaultItemExcludes>$(DefaultItemExcludes);bin\**;obj\**</DefaultItemExcludes>
+
+		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">15.0</SupportedOSPlatformVersion>
+		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
+	</PropertyGroup>
+
+	<PropertyGroup>
+		<!-- The wire format, shared with the plugin: one file, compiled into both. The public app repository has a copy
+		     in shared/ (tools/Export-PublicApp.ps1). -->
+		<SchemaFile>..\..\plugin\Cartenvo.Plugin.Misc.NativeApp\Screens\Schema.cs</SchemaFile>
+		<SchemaFile Condition="!Exists('$(SchemaFile)')">..\..\shared\Schema.cs</SchemaFile>
+	</PropertyGroup>
+	<ItemGroup>
+		<Compile Include="$(SchemaFile)" Link="Screens\Schema.cs" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<!-- appicon.svg is an empty square: the background is the brand colour. -->
+		<MauiIcon Include="Resources\AppIcon\appicon.svg" ForegroundFile="$(BrandIcon)" ForegroundScale="$(BrandIconScale)" Color="$(BrandColor)" />
+		<MauiSplashScreen Include="$(BrandSplash)" Color="$(BrandColor)" BaseSize="128,128" />
+		<MauiImage Include="Resources\Images\*" />
+		<MauiFont Include="Resources\Fonts\*" />
+		<MauiAsset Include="Resources\Raw\**" Exclude="Resources\Raw\store.json" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
+		<MauiAsset Include="$(BrandStoreJson)" LogicalName="store.json" />
+	</ItemGroup>
+
+	<!-- Android's theme colours (system accents, and the status bar until the store's header colours it: see
+	     Platforms\Android\StatusBar.cs) are the brand colour: colors.xml is written from BrandColor at build time
+	     instead of the fixed file in Platforms\Android\Resources\values. -->
+	<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
+		<AndroidResource Remove="Platforms\Android\Resources\values\colors.xml" />
+		<AndroidResource Include="$(BaseIntermediateOutputPath)brandcolors\values\colors.xml" LogicalName="values\colors.xml" />
+	</ItemGroup>
+	<Target Name="WriteBrandColors" BeforeTargets="PrepareForBuild" Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
+		<PropertyGroup>
+			<BrandColorsDir>$(BaseIntermediateOutputPath)brandcolors\</BrandColorsDir>
+		</PropertyGroup>
+		<WriteLinesToFile File="$(BrandColorsDir)values\colors.xml" Overwrite="true" WriteOnlyWhenDifferent="true"
+			Lines="&lt;?xml version=&quot;1.0&quot; encoding=&quot;utf-8&quot;?&gt;;&lt;resources&gt;;    &lt;color name=&quot;colorPrimary&quot;&gt;$(BrandColor)&lt;/color&gt;;    &lt;color name=&quot;colorPrimaryDark&quot;&gt;$(BrandColor)&lt;/color&gt;;    &lt;color name=&quot;colorAccent&quot;&gt;$(BrandColor)&lt;/color&gt;;&lt;/resources&gt;" />
+	</Target>
+
+	<ItemGroup>
+		<PackageReference Include="BarcodeScanning.Native.Maui" Version="3.1.0" />
+		<PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
+		<PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0" />
+	</ItemGroup>
+
+	<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">
+		<!-- Apple's privacy manifest (required for App Store review): no tracking, what the app collects, and why it
+		     uses the "required reason" APIs .NET and MAUI call. -->
+		<BundleResource Include="Platforms\iOS\PrivacyInfo.xcprivacy" LogicalName="PrivacyInfo.xcprivacy" />
+		<!-- Universal Links: the store's links open the app (the store serves apple-app-site-association). -->
+		<CustomEntitlements Include="com.apple.developer.associated-domains" Type="StringArray" Value="applinks:$(StoreHost)" />
+	</ItemGroup>
+
+	<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
+		<!-- Push notifications (FCM). Firebase is set up from store.json, so no google-services.json is needed. -->
+		<PackageReference Include="Xamarin.Firebase.Messaging" Version="126.0.1" />
+		<!-- Firebase needs AndroidX Collection 1.7; the barcode scanner pins 1.6 through Collection.Ktx. -->
+		<PackageReference Include="Xamarin.AndroidX.Collection.Ktx" Version="1.7.0" />
+		<!-- Same for the Ktx companions of the newer Fragment and Tracing that Firebase brings (else duplicate classes). -->
+		<PackageReference Include="Xamarin.AndroidX.Fragment.Ktx" Version="1.9.1" />
+		<PackageReference Include="Xamarin.AndroidX.Tracing.Tracing.Ktx" Version="2.0.3" />
+	</ItemGroup>
+
+</Project>

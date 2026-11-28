@@ -1,0 +1,17 @@
+# Build output
+bin/
+obj/
+
+# Local brand folders (manifest, icon, firebase.json) and signing keys
+app/brands/
+*.keystore
+*.jks
+firebase.json
+google-services.json
+
+# Editors and OS files
+.vs/
+.vscode/
+*.user
+*.suo
+.DS_Store

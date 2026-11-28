@@ -1,0 +1,245 @@
+# Builds a store's Android app from its build manifest (GET /app/v1/manifest), on GitHub's Linux runners.
+#
+# Run it from the Actions tab (Build Android app → Run workflow) with the store's address. The store needs the
+# Cartenvo Native App plugin, with the Android package name filled in on its admin page.
+#
+#   preview  an APK to install on phones for testing (no Google Play)
+#   release  the bundle for Google Play (.aab) and an APK, signed with the store's upload key
+#
+# Secrets (Settings → Secrets and variables → Actions), all optional:
+#   ANDROID_KEYSTORE_BASE64  the upload key (a .keystore or .jks file, base64-encoded)
+#   ANDROID_KEY_ALIAS        its alias (default: upload)
+#   ANDROID_KEY_PASS         its password (the keystore's and the key's)
+#   FIREBASE_JSON            the brand's firebase.json (push notifications): projectId, applicationId, apiKey, senderId
+#
+# A release without ANDROID_KEYSTORE_BASE64 creates a new upload key and attaches it to the run, in private
+# repositories only: a public repository's run files can be downloaded by anyone.
+#
+# Other workflows can call this one (workflow_call) with the same inputs and secrets.
+
+name: Build Android app
+
+on:
+  workflow_dispatch:
+    inputs:
+      store_url:
+        description: "The store's address, for example https://www.example.com/"
+        required: true
+        type: string
+      kind:
+        description: "preview: an APK for testing. release: for Google Play (.aab) and an APK."
+        required: true
+        default: preview
+        type: choice
+        options: [preview, release]
+      version:
+        description: "Version shown to customers"
+        required: true
+        default: "1.0"
+        type: string
+      build_number:
+        description: "Build number (each Google Play upload needs a higher one). Empty: this workflow's run number."
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      store_url: { required: true, type: string }
+      kind: { required: false, default: preview, type: string }
+      version: { required: false, default: "1.0", type: string }
+      build_number: { required: false, type: string }
+    secrets:
+      ANDROID_KEYSTORE_BASE64: { required: false }
+      ANDROID_KEY_ALIAS: { required: false }
+      ANDROID_KEY_PASS: { required: false }
+      FIREBASE_JSON: { required: false }
+    outputs:
+      app_name:
+        value: ${{ jobs.android.outputs.app_name }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-android-${{ inputs.store_url }}
+  cancel-in-progress: false
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      app_name: ${{ steps.build.outputs.app_name }}
+    env:
+      # Inputs reach the scripts as environment variables, never pasted into them.
+      STORE_URL: ${{ inputs.store_url }}
+      KIND: ${{ inputs.kind }}
+      APP_VERSION: ${{ inputs.version }}
+      BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - name: Check the inputs
+        shell: pwsh
+        run: |
+          $u = $null
+          if (-not [Uri]::TryCreate($env:STORE_URL, 'Absolute', [ref]$u) -or $u.Scheme -ne 'https') { throw "store_url must be the store's https address, for example https://www.example.com/ (got '$env:STORE_URL')." }
+          if ($env:KIND -notin 'preview', 'release') { throw "kind must be preview or release (got '$env:KIND')." }
+          if ($env:APP_VERSION -notmatch '^\d+(\.\d+){0,3}$') { throw "version must be numbers and dots, for example 1.0 or 1.2.3 (got '$env:APP_VERSION')." }
+          if ($env:BUILD_NUMBER -notmatch '^\d{1,9}$') { throw "build_number must be a whole number (got '$env:BUILD_NUMBER')." }
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: app/global.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('app/**/*.csproj', 'app/global.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Install the .NET MAUI Android workload
+        run: dotnet workload install maui-android
+
+      - name: Install the Android SDK parts the app needs
+        working-directory: app/Cartenvo.NativeApp.Mobile
+        run: dotnet build -t:InstallAndroidDependencies -f net10.0-android "-p:AndroidSdkDirectory=$ANDROID_HOME" -p:AcceptAndroidSDKLicenses=true
+
+      - name: Prepare the signing key
+        id: key
+        if: inputs.kind == 'release'
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          set -euo pipefail
+          keystore="$RUNNER_TEMP/upload.keystore"
+          alias="${KEY_ALIAS:-upload}"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            [ -n "$KEY_PASS" ] || { echo "::error::ANDROID_KEYSTORE_BASE64 is set but ANDROID_KEY_PASS is not."; exit 1; }
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+            pass="$KEY_PASS"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            if [ "$REPO_PRIVATE" != "true" ]; then
+              echo "::error::No ANDROID_KEYSTORE_BASE64 secret. A new upload key is only created in a private repository (a public one's run files can be downloaded by anyone). Add your key as secrets, or make the repository private."
+              exit 1
+            fi
+            pass="${KEY_PASS:-$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-24)}"
+            echo "::add-mask::$pass"
+            keytool -genkeypair -v -keystore "$keystore" -alias "$alias" -keyalg RSA -keysize 4096 -validity 10000 \
+              -storepass "$pass" -keypass "$pass" -dname "CN=$(echo "$STORE_URL" | sed -E 's#^https://([^/:]+).*#\1#')" >/dev/null
+            mkdir -p "$RUNNER_TEMP/new-key"
+            cp "$keystore" "$RUNNER_TEMP/new-key/upload.keystore"
+            {
+              echo "The upload key for $STORE_URL, created $(date -u +%F)."
+              echo
+              echo "Keep this file and these values safe: Google Play accepts updates only when they are signed with this key."
+              echo "Then add them as this repository's secrets (Settings → Secrets and variables → Actions), so later builds use the same key:"
+              echo
+              echo "  ANDROID_KEYSTORE_BASE64  the file upload.keystore, base64-encoded (base64 -w0 upload.keystore)"
+              echo "  ANDROID_KEY_ALIAS        $alias"
+              echo "  ANDROID_KEY_PASS         $pass"
+            } > "$RUNNER_TEMP/new-key/README.txt"
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "keystore=$keystore" >> "$GITHUB_OUTPUT"
+          echo "alias=$alias" >> "$GITHUB_OUTPUT"
+          echo "CARTENVO_KEY_PASS=$pass" >> "$GITHUB_ENV"
+
+      - name: Build the app
+        id: build
+        shell: pwsh
+        env:
+          FIREBASE_JSON: ${{ secrets.FIREBASE_JSON }}
+          KEYSTORE: ${{ steps.key.outputs.keystore }}
+          KEY_ALIAS: ${{ steps.key.outputs.alias }}
+        run: |
+          $brand = Join-Path $env:RUNNER_TEMP 'brand'
+          New-Item -ItemType Directory -Force $brand | Out-Null
+          if ($env:FIREBASE_JSON) { [IO.File]::WriteAllText((Join-Path $brand 'firebase.json'), $env:FIREBASE_JSON) }
+          $build = @{
+              Brand = $brand; From = $env:STORE_URL; Configuration = 'Release'; Apk = $true
+              DisplayVersion = $env:APP_VERSION; BuildNumber = [int]$env:BUILD_NUMBER
+          }
+          if ($env:KEYSTORE) { $build.KeyStore = $env:KEYSTORE; $build.KeyAlias = $env:KEY_ALIAS }
+          ./app/Build-Brand.ps1 @build
+          $m = Get-Content (Join-Path $brand 'manifest.json') -Raw | ConvertFrom-Json
+          "app_name=$($m.appName)" | Add-Content $env:GITHUB_OUTPUT
+          "package_name=$($m.android.package)" | Add-Content $env:GITHUB_OUTPUT
+          "brand=$brand" | Add-Content $env:GITHUB_OUTPUT
+
+      - name: Collect the files
+        id: files
+        shell: pwsh
+        env:
+          APK: ${{ steps.build.outputs.apk }}
+          AAB: ${{ steps.build.outputs.aab }}
+          BRAND: ${{ steps.build.outputs.brand }}
+          PACKAGE_NAME: ${{ steps.build.outputs.package_name }}
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'app'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $name = "$env:PACKAGE_NAME-$env:APP_VERSION-$env:BUILD_NUMBER"
+          if (-not $env:APK) { throw 'The build made no APK.' }
+          Copy-Item $env:APK (Join-Path $out "$name.apk")
+          # Without the store's key the bundle has the debug signature, which Google Play refuses: leave it out.
+          if ($env:KIND -eq 'release') {
+              if (-not $env:AAB) { throw 'The build made no bundle (.aab).' }
+              Copy-Item $env:AAB (Join-Path $out "$name.aab")
+          }
+          Copy-Item (Join-Path $env:BRAND 'manifest.json') $out
+          if (Test-Path (Join-Path $env:BRAND 'review-notes.md')) { Copy-Item (Join-Path $env:BRAND 'review-notes.md') $out }
+          "dir=$out" | Add-Content $env:GITHUB_OUTPUT
+          "artifact=$name" | Add-Content $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.files.outputs.artifact }}
+          path: ${{ steps.files.outputs.dir }}
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Attach the new upload key
+        if: steps.key.outputs.new == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: upload-key-SAVE-THIS
+          path: ${{ runner.temp }}/new-key
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Summary
+        if: always()
+        shell: pwsh
+        env:
+          APP_NAME: ${{ steps.build.outputs.app_name }}
+          PACKAGE_NAME: ${{ steps.build.outputs.package_name }}
+          NEW_KEY: ${{ steps.key.outputs.new }}
+          OUTCOME: ${{ job.status }}
+        run: |
+          $lines = @()
+          if ($env:OUTCOME -ne 'success') {
+              $lines += "## The build failed", "", "Open the failed step above for the reason. Most often: the store isn't reachable, the Cartenvo Native App plugin isn't installed, or its Android package name is empty (admin → Native App)."
+          }
+          else {
+              $lines += "## $env:APP_NAME ($env:PACKAGE_NAME) $env:APP_VERSION, build $env:BUILD_NUMBER", ""
+              $lines += "Download the files under **Artifacts** at the bottom of this page."
+              $lines += "- **.apk**: install on an Android phone to try the app (allow installing from this source when asked)."
+              if ($env:KIND -eq 'release') { $lines += "- **.aab**: upload to Google Play Console (Test and release → Create new release)." }
+              $lines += "- **review-notes.md**: notes for the store review."
+              if ($env:NEW_KEY -eq 'true') {
+                  $lines += "", "> [!WARNING]", "> This build created a new upload key: download **upload-key-SAVE-THIS** now (it is deleted after 7 days) and follow its README.txt. Google Play only accepts updates signed with it."
+              }
+          }
+          $lines -join "`n" | Add-Content $env:GITHUB_STEP_SUMMARY

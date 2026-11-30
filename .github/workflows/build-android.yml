@@ -100,6 +100,9 @@ jobs:
           restore-keys: nuget-${{ runner.os }}-
 
       - name: Install the .NET MAUI Android workload
+        # Inside app/, so app/global.json picks the SDK: run from the root, the runner's newest SDK would install
+        # its own workload version, which the app's SDK can't use.
+        working-directory: app
         run: dotnet workload install maui-android
 
       - name: Install the Android SDK parts the app needs

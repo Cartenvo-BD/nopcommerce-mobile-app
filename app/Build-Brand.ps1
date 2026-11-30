@@ -7,7 +7,8 @@
   A brand is a folder with:
     manifest.json   nopapp.manifest/1, as the store's GET /app/v1/manifest returns it (admin page → Native App → The app)
     icon.png|svg    optional: the icon; -From downloads the one the admin page has
-    firebase.json   optional: the Firebase app for this package (projectId, applicationId, apiKey, senderId); without
+    firebase.json   optional: the Firebase app for this package (projectId, applicationId, apiKey, senderId, or the
+                    google-services.json the Firebase console downloads); without
                     it the app has no push notifications
   The script turns the manifest into MSBuild properties (ApplicationTitle, ApplicationId, StoreHost, BrandColor,
   BrandIcon, BrandSplash, BrandStoreJson) and builds in bin\brand-<app id> and obj\brand-<app id>, so brands don't
@@ -104,7 +105,21 @@ $store = [ordered]@{ storeUrl = $storeUrl.AbsoluteUri; color = $color }
 # The header the top bar shows until the first screen brings the store's latest.
 if ($m.header) { $store.header = $m.header }
 $firebaseFile = Join-Path $Brand 'firebase.json'
-if (Test-Path $firebaseFile) { $store.firebase = Get-Content $firebaseFile -Raw | ConvertFrom-Json }
+if (Test-Path $firebaseFile) {
+    $fb = Get-Content $firebaseFile -Raw | ConvertFrom-Json
+    # Firebase's own google-services.json works too: take this package's Android app from it.
+    if ($fb.project_info) {
+        $client = @($fb.client) | Where-Object { $_.client_info.android_client_info.package_name -eq $appId } | Select-Object -First 1
+        if (-not $client) { throw "firebase.json (google-services.json) has no Android app with the package name $appId. In the Firebase console add an Android app with that package name and download its google-services.json again." }
+        $fb = [ordered]@{
+            projectId = $fb.project_info.project_id
+            applicationId = $client.client_info.mobilesdk_app_id
+            apiKey = @($client.api_key)[0].current_key
+            senderId = $fb.project_info.project_number
+        }
+    }
+    $store.firebase = $fb
+}
 $props.BrandStoreJson = Join-Path $work 'store.json'
 [IO.File]::WriteAllText($props.BrandStoreJson, ($store | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
 

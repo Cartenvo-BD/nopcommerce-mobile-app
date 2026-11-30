@@ -14,32 +14,41 @@ You don't need to change any code. You build the app for your store, then upload
 - On the plugin's page (admin → Configuration → Local plugins → Native App for nopCommerce → Configure), the app's
   name and the **Android package name** (for example `com.yourstore.app`) filled in. The package name can't change
   after the first upload to Google Play.
-- The **App readiness check** button on that page lists what the app will show and what still needs attention.
+- The **Readiness check** tab on that page lists what the app will show and what still needs attention.
 
 ## Build on GitHub (no installs)
 
-1. Click **Use this template → Create a new repository** at the top of this page. Make the new repository
-   **private**: the files each run makes can be downloaded by anyone in a public one.
-2. In your new repository, open **Actions → Build Android app → Run workflow**.
-3. Enter your store's address (for example `https://www.yourstore.com/`) and choose:
-   - **preview**: an APK to install on Android phones, to try the app.
-   - **release**: the bundle for Google Play (`.aab`) and an APK.
-4. After about 10–15 minutes, open the finished run and download the files under **Artifacts**.
+Your app is built on **your own GitHub account**. The quickest way: on the plugin's **App builds** page click
+**Connect to GitHub**, approve the Cartenvo App Builder app, and the page creates your private build repository,
+starts builds, saves your upload key and hands you the files ([the quick way](docs/SETUP.md#the-quick-way-connect-to-github)).
 
-The first **release** creates your upload key and attaches it as `upload-key-SAVE-THIS` (kept 7 days). Download it,
-keep it somewhere safe, and add its three values as repository secrets (Settings → Secrets and variables → Actions)
-as its README.txt explains, so every later build is signed with the same key. Google Play only accepts updates
+By hand, with your own copy of this repository (**[the setup guide](docs/SETUP.md)** walks through every click):
+
+1. Click **Use this template → Create a new repository** at the top of this page, and make it **private**: the
+   files each build makes can be downloaded by anyone in a public one.
+2. Create a [read-only fine-grained token](docs/SETUP.md#4-create-a-read-only-access-token) for your copy and save
+   it on the plugin's **App builds** page, which then checks the whole set-up and lists your builds.
+3. In your copy open **Actions → Build Android app → Run workflow**, enter your store's address and choose
+   **preview** (an APK to try on Android phones) or **release** (the `.aab` for Google Play, and an APK).
+4. After 10–15 minutes download the files under **Artifacts** on the finished run.
+
+The first **release** creates your upload key and attaches it as `upload-key-SAVE-THIS` (kept 7 days): save it as
+the repository's secrets, so every later build is signed with the same key. Google Play only accepts updates
 signed with it.
 
 | Secret | What |
 |---|---|
-| `ANDROID_KEYSTORE_BASE64` | The upload key file, base64-encoded |
+| `ANDROID_KEYSTORE_BASE64` | The upload key file, base64-encoded (`ANDROID_KEYSTORE_BASE64.txt` in the key's folder) |
 | `ANDROID_KEY_ALIAS` | Its alias (default `upload`) |
 | `ANDROID_KEY_PASS` | Its password |
-| `FIREBASE_JSON` | Optional, for push notifications: your Firebase Android app's `projectId`, `applicationId`, `apiKey` and `senderId` as JSON |
+| `FIREBASE_JSON` | Optional, for push notifications: the `google-services.json` of your Firebase Android app |
 
-Each run's number is the app's build number, so every new release can be uploaded to Google Play. Private
-repositories on GitHub's Free plan include 2,000 build minutes a month, enough for over a hundred builds.
+Builds use Cartenvo's latest app, so your copy doesn't go stale; set the repository variable `APP_SOURCE` to `this`
+to build your copy's own code instead, or `APP_REF` to a release tag to stay on it. Each run's number is the app's
+build number. Private repositories on GitHub's Free plan include 2,000 build minutes a month, enough for over a
+hundred builds.
+
+**Need help?** We'll set it up with you: [ask for set-up help](https://github.com/Cartenvo-BD/nopcommerce-mobile-app/issues/new?title=Help%20setting%20up%20app%20builds).
 
 ## Build on your computer
 

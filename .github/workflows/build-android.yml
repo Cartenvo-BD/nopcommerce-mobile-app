@@ -6,18 +6,24 @@
 #   preview  an APK to install on phones for testing (no Google Play)
 #   release  the bundle for Google Play (.aab) and an APK, signed with the store's upload key
 #
-# Secrets (Settings → Secrets and variables → Actions), all optional:
+# Step-by-step setup: docs/SETUP.md. Secrets (Settings → Secrets and variables → Actions), all optional:
 #   ANDROID_KEYSTORE_BASE64  the upload key (a .keystore or .jks file, base64-encoded)
 #   ANDROID_KEY_ALIAS        its alias (default: upload)
 #   ANDROID_KEY_PASS         its password (the keystore's and the key's)
-#   FIREBASE_JSON            the brand's firebase.json (push notifications): projectId, applicationId, apiKey, senderId
+#   FIREBASE_JSON            push notifications: the Android app's google-services.json from the Firebase console
 #
 # A release without ANDROID_KEYSTORE_BASE64 creates a new upload key and attaches it to the run, in private
 # repositories only: a public repository's run files can be downloaded by anyone.
 #
-# Other workflows can call this one (workflow_call) with the same inputs and secrets.
+# Builds run on the repository owner's own GitHub account. By default they build Cartenvo's latest app
+# (github.com/Cartenvo-BD/nopcommerce-mobile-app, main), so a copy made from the template never goes stale.
+# Repository variables (Settings → Secrets and variables → Actions → Variables), both optional:
+#   APP_SOURCE  "this" to build this repository's own copy of the app instead (if you changed its code)
+#   APP_REF     the branch or tag of Cartenvo's app to build, for example a release tag (default: main)
 
 name: Build Android app
+# Shown in the run list and read by the plugin's App builds page to tell which store a build was for.
+run-name: ${{ inputs.kind }} build for ${{ inputs.store_url }}
 
 on:
   workflow_dispatch:
@@ -41,20 +47,6 @@ on:
         description: "Build number (each Google Play upload needs a higher one). Empty: this workflow's run number."
         required: false
         type: string
-  workflow_call:
-    inputs:
-      store_url: { required: true, type: string }
-      kind: { required: false, default: preview, type: string }
-      version: { required: false, default: "1.0", type: string }
-      build_number: { required: false, type: string }
-    secrets:
-      ANDROID_KEYSTORE_BASE64: { required: false }
-      ANDROID_KEY_ALIAS: { required: false }
-      ANDROID_KEY_PASS: { required: false }
-      FIREBASE_JSON: { required: false }
-    outputs:
-      app_name:
-        value: ${{ jobs.android.outputs.app_name }}
 
 permissions:
   contents: read
@@ -67,8 +59,6 @@ jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    outputs:
-      app_name: ${{ steps.build.outputs.app_name }}
     env:
       # Inputs reach the scripts as environment variables, never pasted into them.
       STORE_URL: ${{ inputs.store_url }}
@@ -88,6 +78,10 @@ jobs:
           if ($env:BUILD_NUMBER -notmatch '^\d{1,9}$') { throw "build_number must be a whole number (got '$env:BUILD_NUMBER')." }
 
       - uses: actions/checkout@v4
+        with:
+          # Cartenvo's app (APP_REF, default main), or this repository's own copy when APP_SOURCE is "this".
+          repository: ${{ vars.APP_SOURCE == 'this' && github.repository || 'Cartenvo-BD/nopcommerce-mobile-app' }}
+          ref: ${{ vars.APP_SOURCE != 'this' && vars.APP_REF || '' }}
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -141,13 +135,14 @@ jobs:
               -storepass "$pass" -keypass "$pass" -dname "CN=$(echo "$STORE_URL" | sed -E 's#^https://([^/:]+).*#\1#')" >/dev/null
             mkdir -p "$RUNNER_TEMP/new-key"
             cp "$keystore" "$RUNNER_TEMP/new-key/upload.keystore"
+            base64 -w0 "$keystore" > "$RUNNER_TEMP/new-key/ANDROID_KEYSTORE_BASE64.txt"
             {
               echo "The upload key for $STORE_URL, created $(date -u +%F)."
               echo
               echo "Keep this file and these values safe: Google Play accepts updates only when they are signed with this key."
               echo "Then add them as this repository's secrets (Settings → Secrets and variables → Actions), so later builds use the same key:"
               echo
-              echo "  ANDROID_KEYSTORE_BASE64  the file upload.keystore, base64-encoded (base64 -w0 upload.keystore)"
+              echo "  ANDROID_KEYSTORE_BASE64  the whole text of ANDROID_KEYSTORE_BASE64.txt (upload.keystore, base64-encoded)"
               echo "  ANDROID_KEY_ALIAS        $alias"
               echo "  ANDROID_KEY_PASS         $pass"
             } > "$RUNNER_TEMP/new-key/README.txt"

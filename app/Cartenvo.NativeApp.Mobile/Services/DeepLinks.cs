@@ -17,6 +17,13 @@ public static class DeepLinks
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var link) || link.Scheme is not ("http" or "https"))
             return;
+        // Google or Facebook sending the browser back to the store, handed to the app as a store link: the sign-in
+        // finishes in the browser, which holds its cookies.
+        if (BrowserSignIn.InProgress && BrowserSignIn.IsBrowserStep(link))
+        {
+            MainThread.BeginInvokeOnMainThread(async () => await Browser.Default.OpenAsync(link, BrowserLaunchMode.SystemPreferred));
+            return;
+        }
         if (_runner is { } run)
             MainThread.BeginInvokeOnMainThread(async () => await run(link));
         else

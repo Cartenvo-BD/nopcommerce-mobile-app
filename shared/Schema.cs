@@ -28,6 +28,8 @@ public static class SchemaIds
 
     public const string Newsletter = "nopapp.newsletter/1";
 
+    public const string Auth = "nopapp.auth/1";
+
     /// <summary>The build manifest: what a store's own app build needs (name, colour, icon, app IDs).</summary>
     public const string Manifest = "nopapp.manifest/1";
 }
@@ -300,6 +302,40 @@ public sealed record NewsletterSignup(string Email);
 
 /// <summary>The store's answer to a newsletter sign-up: <see cref="Message"/> is shown either way.</summary>
 public sealed record NewsletterResult(string Schema, bool Success, string Message);
+
+/// <summary>
+/// GET /app/v1/auth: what the app's sign-in screen shows. <see cref="PasswordLogin"/> is false when the website's
+/// login needs something the app can't show (a CAPTCHA): the app then offers the website's login page
+/// (<see cref="LoginUrl"/>) next to the social buttons.
+/// </summary>
+public sealed record AuthOptions(string Schema, bool UsernamesEnabled, bool PasswordLogin, IReadOnlyList<AuthMethod> Methods,
+    string LoginUrl, string RegisterUrl, string ForgotPasswordUrl)
+{
+    /// <summary>The texts of the sign-in screen, in the customer's language.</summary>
+    public IReadOnlyDictionary<string, string> Texts { get; init; }
+}
+
+/// <summary>
+/// A store sign-in method (an external authentication plugin). <see cref="Kind"/> picks the button's look: "google",
+/// "facebook", "apple", or null for any other method (its name and <see cref="IconUrl"/>).
+/// </summary>
+public sealed record AuthMethod(string Id, string Name, string Kind, string IconUrl);
+
+/// <summary>Body of POST /app/v1/auth/login; the answer is <see cref="AuthResult"/>.</summary>
+public sealed record LoginRequest(string UsernameOrEmail, string Password);
+
+/// <summary>
+/// Body of POST /app/v1/auth/exchange: the one-time code the browser sign-in returned to the app, and the secret
+/// (<see cref="Verifier"/>) whose SHA-256 the app sent when it started.
+/// </summary>
+public sealed record CodeExchange(string Code, string Verifier);
+
+/// <summary>
+/// The answer to a sign-in. On success the customer cookie is signed in. Otherwise <see cref="Message"/> is the
+/// store's message; <see cref="Code"/> "website" means the sign-in must finish on the website's login page
+/// (two-step verification).
+/// </summary>
+public sealed record AuthResult(string Schema, bool Success, string Code, string Message);
 
 /// <summary>
 /// Products in tabs ("Featured", "Best sellers", "New in"): the first tab's products are shown, a tap on another tab

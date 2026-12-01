@@ -43,6 +43,9 @@ public sealed class ActionRunner(ScreenClient client)
         // A phone number, an e-mail address: the phone's dialer or mail app.
         if (uri.Scheme is not ("http" or "https"))
             return Launcher.Default.TryOpenAsync(uri);
+        // The website's login page: the app's own sign-in screen.
+        if (Pages.LoginPage.IsLoginPage(client.Store, uri))
+            return navigation.PushAsync(new LoginPage(client));
         // Store pages open in the app-mode web view; links to anywhere else (a banner to a blog, a social page)
         // open in the system browser.
         return client.Store.IsStorePage(uri)

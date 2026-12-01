@@ -42,7 +42,8 @@ public static class MauiProgram
         {
             var settings = handler.PlatformView.Settings;
             if (settings.UserAgentString?.Contains("NopApp/") != true)
-                settings.UserAgentString = $"{settings.UserAgentString} {StoreConfig.UserAgentToken}";
+                // NopAppLogin: this app has its own sign-in screen, so store pages send social sign-in buttons to it.
+                settings.UserAgentString = $"{settings.UserAgentString} {StoreConfig.UserAgentToken} NopAppLogin/1";
             settings.JavaScriptEnabled = true;
             settings.DomStorageEnabled = true;
             Android.Webkit.CookieManager.Instance!.SetAcceptThirdPartyCookies(handler.PlatformView, true);

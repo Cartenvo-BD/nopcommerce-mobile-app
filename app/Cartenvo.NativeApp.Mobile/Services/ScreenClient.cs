@@ -267,6 +267,44 @@ public sealed class ScreenClient
             error?.Message ?? $"The store answered {(int)response.StatusCode}.");
     }
 
+    /// <summary>GET /app/v1/auth: the sign-in screen's methods (Google, Facebook…), pages and texts.</summary>
+    public async Task<AuthOptions> AuthOptionsAsync(CancellationToken cancellationToken = default)
+    {
+        WebCookieBridge.FromWebView(Cookies, Store.StoreUrl);
+        using var response = await _http.GetAsync("app/v1/auth", cancellationToken);
+        WebCookieBridge.ToWebView(Cookies, Store.StoreUrl);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (response.IsSuccessStatusCode && TryParse<AuthOptions>(body) is { Schema: SchemaIds.Auth } options)
+            return options;
+        throw new ScreenException((int)response.StatusCode, "http_" + (int)response.StatusCode,
+            response.StatusCode == HttpStatusCode.NotFound
+                ? "This store's app plugin is older than the app. Sign in on the website."
+                : $"The store answered {(int)response.StatusCode}.");
+    }
+
+    /// <summary>POST /app/v1/auth/login: signs the shopper in with email (or username) and password.</summary>
+    public Task<AuthResult> LoginAsync(string usernameOrEmail, string password, CancellationToken cancellationToken = default) =>
+        PostAuthAsync("app/v1/auth/login", new LoginRequest(usernameOrEmail, password), cancellationToken);
+
+    /// <summary>POST /app/v1/auth/exchange: the browser sign-in's one-time code, for a signed-in cookie.</summary>
+    public Task<AuthResult> ExchangeAsync(string code, string verifier, CancellationToken cancellationToken = default) =>
+        PostAuthAsync("app/v1/auth/exchange", new CodeExchange(code, verifier), cancellationToken);
+
+    private async Task<AuthResult> PostAuthAsync<T>(string path, T body, CancellationToken cancellationToken)
+    {
+        WebCookieBridge.FromWebView(Cookies, Store.StoreUrl);
+        using var content = new StringContent(JsonSerializer.Serialize(body, Json), System.Text.Encoding.UTF8, "application/json");
+        using var response = await _http.PostAsync(path, content, cancellationToken);
+        // The signed-in cookie goes to the web view too: cart, checkout and account pages are signed in.
+        WebCookieBridge.ToWebView(Cookies, Store.StoreUrl);
+        var text = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (response.IsSuccessStatusCode && TryParse<AuthResult>(text) is { Schema: SchemaIds.Auth } result)
+            return result;
+        var error = TryParse<ErrorDocument>(text);
+        return new AuthResult(SchemaIds.Auth, false, error?.Code ?? "http_" + (int)response.StatusCode,
+            error?.Message ?? $"The store answered {(int)response.StatusCode}.");
+    }
+
     /// <summary>Forgets the shopper on both sides (after the account was deleted): the next call starts a new guest.</summary>
     public void ForgetCustomer()
     {

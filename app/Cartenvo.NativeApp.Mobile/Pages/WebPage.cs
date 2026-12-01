@@ -13,6 +13,7 @@ public sealed class WebPage : ContentPage
     private readonly Uri _start;
     private readonly OfflineView _offline;
     private readonly bool _reloadOnReturn;
+    private readonly bool _allowLoginPage;
     private string? _current;
     private bool _shown;
     private ToolbarItem? _shareItem;
@@ -21,11 +22,16 @@ public sealed class WebPage : ContentPage
     /// Reload the start page each time the page comes back on screen (the cart tab: the cart changes on other
     /// pages). Pages navigated to from there are left as they are, so a half-filled checkout is never reloaded.
     /// </param>
-    public WebPage(Uri url, ScreenClient client, bool reloadOnReturn = false)
+    /// <param name="allowLoginPage">
+    /// Show the website's login page here instead of the app's sign-in screen (which sends shoppers there when the
+    /// login needs something the app can't do, such as a CAPTCHA or two-step verification).
+    /// </param>
+    public WebPage(Uri url, ScreenClient client, bool reloadOnReturn = false, bool allowLoginPage = false)
     {
         _client = client;
         _start = url;
         _reloadOnReturn = reloadOnReturn;
+        _allowLoginPage = allowLoginPage;
         WebCookieBridge.ToWebView(client.Cookies, client.Store.StoreUrl);
 
         _web = new WebView { Source = new UrlWebViewSource { Url = url.ToString() } };
@@ -36,6 +42,12 @@ public sealed class WebPage : ContentPage
             {
                 e.Cancel = true;
                 AppBridge.Receive(e.Url);
+            }
+            // The website's login page: the app's own sign-in screen, then the page the login was for.
+            else if (!_allowLoginPage && Uri.TryCreate(e.Url, UriKind.Absolute, out var target) && LoginPage.IsLoginPage(_client.Store, target))
+            {
+                e.Cancel = true;
+                OpenLogin(System.Web.HttpUtility.ParseQueryString(target.Query)["returnUrl"]);
             }
         };
         _web.Navigated += OnNavigated;
@@ -146,9 +158,32 @@ public sealed class WebPage : ContentPage
         return base.OnBackButtonPressed();
     }
 
+    /// <summary>
+    /// The app's sign-in screen. Signed in, this page goes to <paramref name="returnUrl"/> (a store address), or
+    /// reloads: the page now shows the signed-in customer.
+    /// </summary>
+    private void OpenLogin(string? returnUrl)
+    {
+        MainThread.BeginInvokeOnMainThread(async () =>
+        {
+            if (Navigation.NavigationStack.LastOrDefault() is LoginPage)
+                return;
+            await Navigation.PushAsync(new LoginPage(_client, () =>
+            {
+                WebCookieBridge.ToWebView(_client.Cookies, _client.Store.StoreUrl);
+                if (!string.IsNullOrEmpty(returnUrl) && Uri.TryCreate(_client.Store.StoreUrl, returnUrl, out var back) && _client.Store.IsStorePage(back))
+                    _web.Source = new UrlWebViewSource { Url = back.ToString() };
+                else
+                    _web.Reload();
+                return Task.CompletedTask;
+            }));
+        });
+    }
+
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        AppBridge.LoginRequested = OpenLogin;
         if (_shown && _reloadOnReturn && Uri.TryCreate(_current, UriKind.Absolute, out var current)
             && current.AbsolutePath.TrimEnd('/') == _start.AbsolutePath.TrimEnd('/'))
         {
@@ -161,6 +196,8 @@ public sealed class WebPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        if (AppBridge.LoginRequested == OpenLogin)
+            AppBridge.LoginRequested = null;
         WebCookieBridge.FromWebView(_client.Cookies, _client.Store.StoreUrl);
     }
 }

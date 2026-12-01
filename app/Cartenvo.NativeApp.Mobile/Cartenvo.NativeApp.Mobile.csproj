@@ -27,7 +27,9 @@
 		<ApplicationVersion>1</ApplicationVersion>
 		<!-- The store's host name: its links open the app (Android App Links). Must match storeUrl in store.json. -->
 		<StoreHost Condition="'$(StoreHost)' == ''">localhost</StoreHost>
-		<AndroidManifestPlaceholders>storeHost=$(StoreHost)</AndroidManifestPlaceholders>
+		<!-- The browser sign-in (Google, Facebook) comes back to <app ID>://auth: a valid URL scheme from the app ID. -->
+		<AuthScheme>$(ApplicationId.ToLowerInvariant().Replace('_', '-'))</AuthScheme>
+		<AndroidManifestPlaceholders>storeHost=$(StoreHost);authScheme=$(AuthScheme)</AndroidManifestPlaceholders>
 
 		<!-- Branding (A12). Build-Brand.ps1 sets these; the defaults are the spike's. -->
 		<BrandColor Condition="'$(BrandColor)' == ''">#512BD4</BrandColor>

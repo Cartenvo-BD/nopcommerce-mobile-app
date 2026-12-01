@@ -153,7 +153,7 @@ public sealed class ScreenPage : ContentPage
                     _grid = grid;
                     break;
                 }
-                if (BlockViews.Create(block, Run, row => Navigation.PushAsync(new LinkListPage(row, _actions)), _client.Store.StoreUrl) is { } view)
+                if (BlockViews.Create(block, Run, row => Navigation.PushAsync(new LinkListPage(row, _actions)), _client.Store.StoreUrl, email => _client.SubscribeAsync(email)) is { } view)
                     _blocks.Add(view);
             }
 

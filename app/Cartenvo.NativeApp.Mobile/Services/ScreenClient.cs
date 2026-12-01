@@ -198,6 +198,24 @@ public sealed class ScreenClient
             error?.Message ?? $"The store answered {(int)response.StatusCode}.");
     }
 
+    /// <summary>
+    /// POST /app/v1/newsletter: signs the address up for the store's newsletter, as the website's newsletter box does.
+    /// The store's message comes back either way (a wrong address, a confirmation email sent).
+    /// </summary>
+    public async Task<NewsletterResult> SubscribeAsync(string email, CancellationToken cancellationToken = default)
+    {
+        WebCookieBridge.FromWebView(Cookies, Store.StoreUrl);
+        using var content = new StringContent(JsonSerializer.Serialize(new NewsletterSignup(email), Json),
+            System.Text.Encoding.UTF8, "application/json");
+        using var response = await _http.PostAsync("app/v1/newsletter", content, cancellationToken);
+        WebCookieBridge.ToWebView(Cookies, Store.StoreUrl);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (response.IsSuccessStatusCode && TryParse<NewsletterResult>(body) is { Schema: SchemaIds.Newsletter } result)
+            return result;
+        var error = TryParse<ErrorDocument>(body);
+        return new NewsletterResult(SchemaIds.Newsletter, false, error?.Message ?? $"The store answered {(int)response.StatusCode}.");
+    }
+
     /// <summary>POST /app/v1/devices: this phone's push token now belongs to the customer behind the cookie.</summary>
     public async Task RegisterDeviceAsync(string token, string platform, CancellationToken cancellationToken = default)
     {

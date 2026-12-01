@@ -26,6 +26,8 @@ public static class SchemaIds
 
     public const string Route = "nopapp.route/1";
 
+    public const string Newsletter = "nopapp.newsletter/1";
+
     /// <summary>The build manifest: what a store's own app build needs (name, colour, icon, app IDs).</summary>
     public const string Manifest = "nopapp.manifest/1";
 }
@@ -145,6 +147,10 @@ public sealed record DeviceRegistration(string Token, string Platform);
 [JsonDerivedType(typeof(CountdownBlock), "countdown")]
 [JsonDerivedType(typeof(FeatureGridBlock), "feature_grid")]
 [JsonDerivedType(typeof(ProductTabsBlock), "product_tabs")]
+[JsonDerivedType(typeof(PromoCardsBlock), "promo_cards")]
+[JsonDerivedType(typeof(TestimonialsBlock), "testimonials")]
+[JsonDerivedType(typeof(StatsBlock), "stats")]
+[JsonDerivedType(typeof(NewsletterBlock), "newsletter")]
 public abstract record Block
 {
     /// <summary>Stable within a screen (e.g. "home.featured"); lets the app keep scroll position and log taps.</summary>
@@ -197,7 +203,103 @@ public sealed record FeatureGridBlock : Block
 }
 
 /// <param name="Icon">The theme's icon name ("truck", "return", "ruler", "shield"…); the app draws the ones it knows.</param>
-public sealed record Feature(string Title, string Text, string ImageUrl, string Icon, AppAction Action);
+public sealed record Feature(string Title, string Text, string ImageUrl, string Icon, AppAction Action)
+{
+    /// <summary>The theme's own icon for it as vector paths (a TechOrbit selling point's SVG); drawn before <see cref="ImageUrl"/>.</summary>
+    public VectorIcon Vector { get; init; }
+}
+
+/// <summary>
+/// Promotion cards, one under another, each drawn the way the theme draws it: words and a button with a picture of the
+/// product (a hero card, a promo card, a featured product).
+/// </summary>
+public sealed record PromoCardsBlock : Block
+{
+    public string Title { get; init; }
+
+    public required IReadOnlyList<PromoCard> Items { get; init; }
+}
+
+/// <summary>
+/// One promotion card. <see cref="Layout"/>: null, the words on the left and the picture (a product cut-out, fitted)
+/// on the right; "top", the words centred above the picture, which fills the card's width; "overlay", the picture
+/// fills the card and the words sit centred over its top. A tap anywhere runs <see cref="Action"/>.
+/// </summary>
+public sealed record PromoCard
+{
+    public string Layout { get; init; }
+
+    /// <summary>The card's colour (#RRGGBB); null: a light grey.</summary>
+    public string Background { get; init; }
+
+    public string Title { get; init; }
+
+    public string Text { get; init; }
+
+    public string ImageUrl { get; init; }
+
+    /// <summary>Width ÷ height of the picture area; null: the app's default for the layout.</summary>
+    public double? AspectRatio { get; init; }
+
+    public string Price { get; init; }
+
+    public string OldPrice { get; init; }
+
+    /// <summary>The button's text; null: no button (the card itself still opens <see cref="Action"/>).</summary>
+    public string Button { get; init; }
+
+    /// <summary>"link": the button drawn as a text link with an arrow; null: a filled, rounded button.</summary>
+    public string ButtonStyle { get; init; }
+
+    /// <summary>Small selling points under the button ("24 months EMI"), each with its picture or icon.</summary>
+    public IReadOnlyList<Feature> Chips { get; init; }
+
+    public AppAction Action { get; init; }
+}
+
+/// <summary>What customers say: each quote with its author's name, photo and star rating, one card each.</summary>
+public sealed record TestimonialsBlock : Block
+{
+    public string Title { get; init; }
+
+    public required IReadOnlyList<Testimonial> Items { get; init; }
+}
+
+/// <param name="Rating">0 to 5 stars; 0: none shown.</param>
+public sealed record Testimonial(string Quote, string Author, string ImageUrl, int Rating);
+
+/// <summary>Big numbers with a word each ("1000+ Happy customers"), one card each.</summary>
+public sealed record StatsBlock : Block
+{
+    public string Title { get; init; }
+
+    public required IReadOnlyList<Stat> Items { get; init; }
+}
+
+public sealed record Stat(string Value, string Label);
+
+/// <summary>
+/// The newsletter sign-up: a heading, an email field and a button, over <see cref="ImageUrl"/> when there is one.
+/// The app posts the address to POST /app/v1/newsletter (<see cref="NewsletterSignup"/>) and shows the store's answer.
+/// </summary>
+public sealed record NewsletterBlock : Block
+{
+    public string Title { get; init; }
+
+    public string Text { get; init; }
+
+    public string Placeholder { get; init; }
+
+    public required string Button { get; init; }
+
+    public string ImageUrl { get; init; }
+}
+
+/// <summary>Body of POST /app/v1/newsletter; the answer is <see cref="NewsletterResult"/>.</summary>
+public sealed record NewsletterSignup(string Email);
+
+/// <summary>The store's answer to a newsletter sign-up: <see cref="Message"/> is shown either way.</summary>
+public sealed record NewsletterResult(string Schema, bool Success, string Message);
 
 /// <summary>
 /// Products in tabs ("Featured", "Best sellers", "New in"): the first tab's products are shown, a tap on another tab
@@ -236,7 +338,10 @@ public sealed record ProductCarouselBlock : Block
 {
     public string Title { get; init; }
 
-    /// <summary>Null: one row that scrolls sideways. "grid": two per row, all items shown.</summary>
+    /// <summary>
+    /// Null: one row that scrolls sideways. "grid": two per row, all items shown. "list": one per row, a small
+    /// picture beside the name and price. Apps that don't know a layout draw a row.
+    /// </summary>
     public string Layout { get; init; }
 
     /// <summary>Opens the whole list ("See all" next to the title); null when there is no such page.</summary>
@@ -266,6 +371,12 @@ public sealed record ProductCard
 
     /// <summary>"new" when the product is marked as new; more badges can follow.</summary>
     public string Badge { get; init; }
+
+    /// <summary>A small line above the name (the product's category, as a theme's product box shows it).</summary>
+    public string Subtitle { get; init; }
+
+    /// <summary>A saving shown on the picture ("12% OFF"), as the theme's product box shows it.</summary>
+    public string Discount { get; init; }
 
     public required AppAction Action { get; init; }
 }
@@ -401,7 +512,8 @@ public sealed record VectorIcon(string ViewBox, IReadOnlyList<VectorPath> Paths)
 /// <param name="Fill">Filled with the colour (else outline only).</param>
 /// <param name="StrokeWidth">The outline's width in viewBox units; 0 for none.</param>
 /// <param name="EvenOdd">The SVG's fill-rule="evenodd" (else nonzero).</param>
-public sealed record VectorPath(string D, bool Fill, double StrokeWidth, bool EvenOdd = false);
+/// <param name="Opacity">The SVG's opacity for this shape (a two-tone icon's lighter part); 1: solid.</param>
+public sealed record VectorPath(string D, bool Fill, double StrokeWidth, bool EvenOdd = false, double Opacity = 1);
 
 /// <summary>Average of 1–5 stars, rounded to one decimal.</summary>
 public sealed record Rating(decimal Average, int Count);

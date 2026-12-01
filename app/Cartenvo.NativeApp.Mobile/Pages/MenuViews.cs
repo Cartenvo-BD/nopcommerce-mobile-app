@@ -167,12 +167,14 @@ public static class MenuViews
             {
                 continue;
             }
+            // A two-tone icon draws its lighter part at the SVG's opacity.
+            var ink = path.Opacity is > 0 and < 1 ? color.WithAlpha((float)(color.Alpha * path.Opacity)) : color;
             canvas.Add(new Path
             {
                 Data = data,
                 Aspect = Stretch.None,
-                Fill = path.Fill ? new SolidColorBrush(color) : null,
-                Stroke = path.StrokeWidth > 0 ? new SolidColorBrush(color) : null,
+                Fill = path.Fill ? new SolidColorBrush(ink) : null,
+                Stroke = path.StrokeWidth > 0 ? new SolidColorBrush(ink) : null,
                 StrokeThickness = path.StrokeWidth,
                 StrokeLineCap = PenLineCap.Round,
                 StrokeLineJoin = PenLineJoin.Round,
